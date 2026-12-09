@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: itat_dompet_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dompet_kampus
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d dompet_kampus']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: itat_dompet_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dompet_kampus
+      USE_PGLITE: 'false'
+      JWT_SECRET: ${JWT_SECRET:-change_me_in_env_file_at_least_32_chars}
+      JWT_EXPIRES_IN: 1d
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      RATE_LIMIT_ENABLED: 'true'
+    ports:
+      - '3000:3000'
+    command: sh -c "node dist/src/db/migrate.js && node dist/db/seed.js && node dist/src/server.js"
+
+volumes:
+  pgdata:

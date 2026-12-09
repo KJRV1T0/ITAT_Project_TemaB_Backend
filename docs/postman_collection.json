@@ -1,0 +1,286 @@
+{
+  "info": {
+    "name": "ITAT Tema B - Dompet Digital Kampus API",
+    "description": "Koleksi Postman untuk menguji seluruh endpoint backend Dompet Digital Kampus (Auth, Mahasiswa/Toko, Admin, dan Kasus Khusus Double-Click).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "userToken", "value": "" },
+    { "key": "adminToken", "value": "" },
+    { "key": "lastInvoiceId", "value": "1" },
+    { "key": "doubleClickKey", "value": "postman-double-click-001" }
+  ],
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login Mahasiswa (Budi)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.token) {",
+                  "  pm.collectionVariables.set('userToken', json.data.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"budi@kampus.ac.id\",\n  \"password\": \"User123!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Login Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.token) {",
+                  "  pm.collectionVariables.set('adminToken', json.data.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@kampus.ac.id\",\n  \"password\": \"Admin123!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Register Mahasiswa Baru",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Dewi Lestari\",\n  \"email\": \"dewi@kampus.ac.id\",\n  \"password\": \"User123!\",\n  \"role\": \"mahasiswa\",\n  \"pin\": \"4321\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "Get Me (Profile + Saldo)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Verify PIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"pin\": \"1234\"\n}" },
+            "url": "{{baseUrl}}/api/v1/auth/verify-pin"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mahasiswa / Toko",
+      "item": [
+        {
+          "name": "Get My Wallet",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/wallet"
+          }
+        },
+        {
+          "name": "Search Accounts (Kantin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/accounts/search?q=kantin&role=toko"
+          }
+        },
+        {
+          "name": "List Contacts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/contacts"
+          }
+        },
+        {
+          "name": "Add Contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"nomor_akun\": \"MHS-1002\"\n}" },
+            "url": "{{baseUrl}}/api/v1/contacts"
+          }
+        },
+        {
+          "name": "List My Transactions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/transactions?limit=20&offset=0"
+          }
+        },
+        {
+          "name": "Get Invoice Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/invoices/{{lastInvoiceId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {
+          "name": "Admin Top Up Saldo Mahasiswa",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "postman-topup-budi-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomor_akun_penerima\": \"MHS-1001\",\n  \"jumlah\": 50000,\n  \"catatan\": \"Top up loket kampus\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/admin/topup"
+          }
+        },
+        {
+          "name": "Admin List Accounts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/accounts"
+          }
+        },
+        {
+          "name": "Admin List All Transactions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/transactions"
+          }
+        },
+        {
+          "name": "Admin List Transactions Toko",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/transactions?role=toko"
+          }
+        },
+        {
+          "name": "Admin Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/summary"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kasus Khusus - Double Click",
+      "item": [
+        {
+          "name": "1. Kirim Pembayaran Pertama (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.invoice) {",
+                  "  pm.collectionVariables.set('lastInvoiceId', String(json.data.invoice.id_invoice));",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{doubleClickKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomor_akun_penerima\": \"TKO-2001\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          }
+        },
+        {
+          "name": "2. Klik Bayar Kedua (Idempotency-Key Sama -> 200 Replay, Saldo Tidak Terpotong Lagi)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{userToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{doubleClickKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nomor_akun_penerima\": \"TKO-2001\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          }
+        },
+        {
+          "name": "3. Mahasiswa Coba Panggil Endpoint Admin (403 Forbidden)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/transactions"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,634 @@
+openapi: 3.0.3
+info:
+  title: Dompet Digital Kampus API (Tema B ITAT)
+  version: 1.0.0
+  description: >
+    REST API Backend untuk project ITAT Tema B: Dompet Digital Kampus ("Klik dua kali").
+    Mendukung autentikasi JWT berbasis role (`admin`, `mahasiswa`, `toko`), manajemen dompet & kontak,
+    transfer antar akun dengan idempotency key & row-level locking (`SELECT ... FOR UPDATE`),
+    top up oleh admin, riwayat transaksi, dan detail invoice.
+servers:
+  - url: http://localhost:3000
+    description: Local Development Server
+tags:
+  - name: System
+  - name: Auth
+  - name: Wallet & Accounts
+  - name: Contacts
+  - name: Transfers
+  - name: Transactions & Invoices
+  - name: Admin
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Kunci unik per aksi pembayaran/top-up (8-128 karakter, mis. UUID v4).
+        Jika request yang sama terkirim ulang akibat sinyal lambat/double-click,
+        server mengembalikan hasil transaksi pertama tanpa memotong/menambah saldo dua kali.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        example: pay-budi-kantin-0001
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Input tidak valid.
+            details:
+              nullable: true
+    RegisterRequest:
+      type: object
+      required: [nama, email, password]
+      properties:
+        nama:
+          type: string
+          example: Andi Wijaya
+        email:
+          type: string
+          format: email
+          example: andi@kampus.ac.id
+        password:
+          type: string
+          minLength: 6
+          example: Rahasia123!
+        role:
+          type: string
+          enum: [mahasiswa, toko]
+          default: mahasiswa
+        pin:
+          type: string
+          pattern: '^\d{4}$'
+          example: '1234'
+        profile_picture:
+          type: string
+          format: uri
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: budi@kampus.ac.id
+        password:
+          type: string
+          example: User123!
+    PinRequest:
+      type: object
+      required: [pin]
+      properties:
+        pin:
+          type: string
+          pattern: '^\d{4}$'
+          example: '1234'
+        current_pin:
+          type: string
+          pattern: '^\d{4}$'
+    VerifyPinRequest:
+      type: object
+      required: [pin]
+      properties:
+        pin:
+          type: string
+          pattern: '^\d{4}$'
+          example: '1234'
+    AddContactRequest:
+      type: object
+      description: Minimal salah satu dari `id_kontak_user` atau `nomor_akun` wajib diisi.
+      properties:
+        id_kontak_user:
+          type: integer
+          example: 4
+        nomor_akun:
+          type: string
+          example: TKO-2001
+    TransferRequest:
+      type: object
+      required: [jumlah]
+      description: Minimal salah satu dari `id_penerima` atau `nomor_akun_penerima` wajib diisi.
+      properties:
+        id_penerima:
+          type: integer
+          example: 4
+        nomor_akun_penerima:
+          type: string
+          example: TKO-2001
+        jumlah:
+          type: integer
+          minimum: 1
+          example: 15000
+        catatan:
+          type: string
+          example: Bayar soto ayam kantin
+        pin:
+          type: string
+          pattern: '^\d{4}$'
+          example: '1234'
+        idempotency_key:
+          type: string
+          description: Alternatif opsional jika client tidak mengirim header Idempotency-Key.
+    TopUpRequest:
+      type: object
+      required: [jumlah]
+      description: Minimal salah satu dari `id_penerima` atau `nomor_akun_penerima` wajib diisi.
+      properties:
+        id_penerima:
+          type: integer
+          example: 2
+        nomor_akun_penerima:
+          type: string
+          example: MHS-1001
+        jumlah:
+          type: integer
+          minimum: 1
+          example: 50000
+        catatan:
+          type: string
+          example: Top up tunai di loket kampus
+        idempotency_key:
+          type: string
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Health check server & koneksi database
+      responses:
+        '200':
+          description: Server sehat
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Registrasi akun baru (mahasiswa atau toko) + otomatis buat dompet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Akun dan dompet berhasil dibuat
+        '400':
+          description: Input tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email sudah terdaftar
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login pengguna (admin, mahasiswa, atau toko)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil, mengembalikan JWT token, info user, dan saldo dompet
+        '401':
+          description: Email atau password salah
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Profil user yang sedang login beserta saldo terkini
+      responses:
+        '200':
+          description: Data profil & dompet
+        '401':
+          description: Token tidak valid / tidak ada
+
+  /api/v1/auth/pin:
+    put:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Atur atau ubah PIN transaksi 4 digit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinRequest'
+      responses:
+        '200':
+          description: PIN berhasil disimpan
+        '400':
+          description: Format PIN tidak valid
+        '403':
+          description: PIN saat ini salah
+
+  /api/v1/auth/verify-pin:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Verifikasi PIN transaksi 4 digit (layar Enter PIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPinRequest'
+      responses:
+        '200':
+          description: PIN valid
+        '400':
+          description: PIN belum diatur atau format salah
+        '403':
+          description: PIN salah
+
+  /api/v1/wallet:
+    get:
+      tags: [Wallet & Accounts]
+      security: [{ bearerAuth: [] }]
+      summary: Lihat saldo dompet milik user yang login
+      responses:
+        '200':
+          description: Informasi dompet dan saldo terkini
+
+  /api/v1/accounts/search:
+    get:
+      tags: [Wallet & Accounts]
+      security: [{ bearerAuth: [] }]
+      summary: Cari akun tujuan transfer (nama, email, atau nomor akun)
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [mahasiswa, toko]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Daftar akun mahasiswa/toko yang cocok
+
+  /api/v1/accounts/{identifier}:
+    get:
+      tags: [Wallet & Accounts]
+      security: [{ bearerAuth: [] }]
+      summary: Ambil detail publik akun berdasarkan id_akun atau nomor_akun
+      parameters:
+        - name: identifier
+          in: path
+          required: true
+          schema:
+            type: string
+            example: TKO-2001
+      responses:
+        '200':
+          description: Detail akun ditemukan
+        '404':
+          description: Akun tidak ditemukan
+
+  /api/v1/contacts:
+    get:
+      tags: [Contacts]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar kontak tersimpan milik pengguna untuk shortcut transfer
+      responses:
+        '200':
+          description: Daftar kontak
+    post:
+      tags: [Contacts]
+      security: [{ bearerAuth: [] }]
+      summary: Tambahkan akun mahasiswa/toko ke daftar kontak tersimpan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddContactRequest'
+      responses:
+        '201':
+          description: Kontak berhasil ditambahkan
+        '400':
+          description: Tidak bisa menambah diri sendiri atau admin
+        '409':
+          description: Kontak sudah tersimpan
+
+  /api/v1/contacts/{idKontak}:
+    delete:
+      tags: [Contacts]
+      security: [{ bearerAuth: [] }]
+      summary: Hapus kontak tersimpan milik sendiri
+      parameters:
+        - name: idKontak
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Kontak terhapus
+        '404':
+          description: Kontak tidak ditemukan
+
+  /api/v1/transfers:
+    post:
+      tags: [Transfers]
+      security: [{ bearerAuth: [] }]
+      summary: Kirim saldo ke pengguna/kantin lain (Idempotent + Atomic DB Transaction)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '201':
+          description: Transfer berhasil diproses untuk pertama kali
+        '200':
+          description: Idempotent replay — request duplikat mengembalikan hasil pertama tanpa memotong saldo lagi
+        '400':
+          description: Input tidak valid / Idempotency-Key kosong / transfer ke diri sendiri
+        '403':
+          description: PIN salah atau role tidak diizinkan
+        '404':
+          description: Akun penerima tidak ditemukan
+        '409':
+          description: Idempotency-Key dipakai ulang untuk payload berbeda
+        '422':
+          description: Saldo tidak mencukupi
+
+  /api/v1/transactions:
+    get:
+      tags: [Transactions & Invoices]
+      security: [{ bearerAuth: [] }]
+      summary: Riwayat transaksi pribadi (filter tanggal kalender UTC, tipe, arah)
+      parameters:
+        - name: date
+          in: query
+          description: Tanggal spesifik format YYYY-MM-DD (UTC)
+          schema:
+            type: string
+        - name: start_date
+          in: query
+          schema:
+            type: string
+        - name: end_date
+          in: query
+          schema:
+            type: string
+        - name: tipe
+          in: query
+          schema:
+            type: string
+            enum: [TOP_UP, TRANSFER]
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [in, out, all]
+            default: all
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Daftar transaksi & pagination
+
+  /api/v1/invoices:
+    get:
+      tags: [Transactions & Invoices]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar invoice transaksi pengguna
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+        - name: start_date
+          in: query
+          schema:
+            type: string
+        - name: end_date
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Daftar invoice
+
+  /api/v1/invoices/{idInvoice}:
+    get:
+      tags: [Transactions & Invoices]
+      security: [{ bearerAuth: [] }]
+      summary: Detail invoice transaksi (pemilik transaksi atau admin)
+      parameters:
+        - name: idInvoice
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Detail invoice lengkap
+        '403':
+          description: Bukan pemilik invoice
+        '404':
+          description: Invoice tidak ditemukan
+
+  /api/v1/admin/topup:
+    post:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: Top up saldo pengguna (khusus role admin, idempotent)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpRequest'
+      responses:
+        '201':
+          description: Top up berhasil
+        '200':
+          description: Idempotent replay — top up tidak digandakan
+        '403':
+          description: Forbidden (bukan admin)
+        '404':
+          description: Akun penerima tidak ditemukan
+        '409':
+          description: Idempotency-Key konflik payload
+
+  /api/v1/admin/accounts:
+    get:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar seluruh akun beserta saldo dompet (khusus admin)
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [admin, mahasiswa, toko]
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Daftar akun dan saldo
+        '403':
+          description: Forbidden (bukan admin)
+
+  /api/v1/admin/transactions:
+    get:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: Lihat semua transaksi sistem dengan filter role/akun/tanggal (khusus admin)
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [mahasiswa, toko]
+        - name: tipe
+          in: query
+          schema:
+            type: string
+            enum: [TOP_UP, TRANSFER]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, SUCCESS, FAILED]
+        - name: id_akun
+          in: query
+          schema:
+            type: integer
+        - name: date
+          in: query
+          schema:
+            type: string
+        - name: start_date
+          in: query
+          schema:
+            type: string
+        - name: end_date
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 30
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Daftar seluruh transaksi
+        '403':
+          description: Forbidden (bukan admin)
+
+  /api/v1/admin/accounts/{idAkun}/transactions:
+    get:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: Riwayat transaksi milik satu akun tertentu (Toko/Mahasiswa) untuk drill-down admin
+      parameters:
+        - name: idAkun
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: date
+          in: query
+          schema:
+            type: string
+        - name: start_date
+          in: query
+          schema:
+            type: string
+        - name: end_date
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Info akun dan daftar transaksinya
+        '403':
+          description: Forbidden (bukan admin)
+        '404':
+          description: Akun tidak ditemukan
+
+  /api/v1/admin/summary:
+    get:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: Ringkasan statistik sistem dompet digital kampus (khusus admin)
+      responses:
+        '200':
+          description: Statistik saldo beredar dan volume transaksi
+        '403':
+          description: Forbidden (bukan admin)
