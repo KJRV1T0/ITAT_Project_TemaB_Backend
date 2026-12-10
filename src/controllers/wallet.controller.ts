@@ -11,7 +11,7 @@ export function createWalletController(walletService: WalletService) {
     searchAccounts: async (req: Request, res: Response) => {
       const { q, role, limit } = req.query as unknown as {
         q?: string;
-        role?: 'mahasiswa' | 'toko';
+        role?: 'MAHASISWA' | 'TOKO';
         limit: number;
       };
       const items = await walletService.searchAccounts(req.user!.id_akun, {

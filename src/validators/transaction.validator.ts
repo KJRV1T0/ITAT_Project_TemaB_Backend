@@ -2,21 +2,57 @@ import { z } from 'zod';
 
 const dateOnlyRegex = /^\d{4}-\d{2}-\d{2}$/;
 
+const optionalTipeSchema = z
+  .string()
+  .trim()
+  .transform((v) => {
+    const upper = v.toUpperCase();
+    return upper === 'TOP_UP' ? 'TOPUP' : upper;
+  })
+  .pipe(z.enum(['TOPUP', 'TRANSFER']))
+  .optional();
+
+const optionalRoleSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .pipe(z.enum(['ADMIN', 'MAHASISWA', 'TOKO']))
+  .optional();
+
+const optionalNonAdminRoleSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .pipe(z.enum(['MAHASISWA', 'TOKO']))
+  .optional();
+
+const optionalStatusSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .pipe(z.enum(['SUCCESS', 'FAILED']))
+  .optional();
+
+const nominalAmountSchema = z
+  .number({ invalid_type_error: 'Nominal harus berupa angka' })
+  .finite('Nominal tidak valid')
+  .positive('Nominal harus lebih dari 0')
+  .max(100_000_000, 'Nominal melebihi batas maksimum per transaksi')
+  .refine((val) => Math.round(val * 100) === val * 100, {
+    message: 'Nominal maksimal 2 angka di belakang koma'
+  });
+
 export const createTransferSchema = z
   .object({
     id_penerima: z.coerce.number().int().positive().optional(),
-    nomor_akun_penerima: z.string().trim().min(3).max(32).optional(),
-    jumlah: z
-      .number({ invalid_type_error: 'Jumlah transfer harus berupa angka bulat' })
-      .int('Jumlah transfer harus bilangan bulat (Rupiah)')
-      .positive('Jumlah transfer harus lebih dari 0')
-      .max(100_000_000, 'Nominal transfer melebihi batas maksimum per transaksi'),
-    catatan: z.string().trim().max(255).optional(),
+    nomor_akun_penerima: z.string().trim().min(3).max(100).optional(),
+    jumlah: nominalAmountSchema,
+    catatan: z.string().trim().max(200).optional(),
     pin: z
       .string()
       .regex(/^\d{4}$/, 'PIN harus terdiri dari 4 digit angka')
       .optional(),
-    idempotency_key: z.string().trim().min(8).max(128).optional()
+    idempotency_key: z.string().trim().min(8).max(100).optional()
   })
   .refine(
     (data) => data.id_penerima !== undefined || data.nomor_akun_penerima !== undefined,
@@ -28,14 +64,10 @@ export const createTransferSchema = z
 export const adminTopUpSchema = z
   .object({
     id_penerima: z.coerce.number().int().positive().optional(),
-    nomor_akun_penerima: z.string().trim().min(3).max(32).optional(),
-    jumlah: z
-      .number({ invalid_type_error: 'Jumlah top up harus berupa angka bulat' })
-      .int('Jumlah top up harus bilangan bulat (Rupiah)')
-      .positive('Jumlah top up harus lebih dari 0')
-      .max(100_000_000, 'Nominal top up melebihi batas maksimum'),
-    catatan: z.string().trim().max(255).optional(),
-    idempotency_key: z.string().trim().min(8).max(128).optional()
+    nomor_akun_penerima: z.string().trim().min(3).max(100).optional(),
+    jumlah: nominalAmountSchema,
+    catatan: z.string().trim().max(200).optional(),
+    idempotency_key: z.string().trim().min(8).max(100).optional()
   })
   .refine(
     (data) => data.id_penerima !== undefined || data.nomor_akun_penerima !== undefined,
@@ -54,7 +86,7 @@ export const userTransactionsQuerySchema = z.object({
     .string()
     .regex(dateOnlyRegex, 'Format end_date harus YYYY-MM-DD')
     .optional(),
-  tipe: z.enum(['TOP_UP', 'TRANSFER']).optional(),
+  tipe: optionalTipeSchema,
   direction: z.enum(['in', 'out', 'all']).default('all'),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0)
@@ -65,16 +97,16 @@ export const invoiceIdParamSchema = z.object({
 });
 
 export const adminAccountsQuerySchema = z.object({
-  role: z.enum(['admin', 'mahasiswa', 'toko']).optional(),
+  role: optionalRoleSchema,
   q: z.string().trim().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0)
 });
 
 export const adminTransactionsQuerySchema = z.object({
-  role: z.enum(['mahasiswa', 'toko']).optional(),
-  tipe: z.enum(['TOP_UP', 'TRANSFER']).optional(),
-  status: z.enum(['PENDING', 'SUCCESS', 'FAILED']).optional(),
+  role: optionalNonAdminRoleSchema,
+  tipe: optionalTipeSchema,
+  status: optionalStatusSchema,
   id_akun: z.coerce.number().int().positive().optional(),
   date: z.string().regex(dateOnlyRegex, 'Format date harus YYYY-MM-DD').optional(),
   start_date: z

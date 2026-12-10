@@ -1,23 +1,24 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { createDatabaseClient } from './db/client.js';
-import { runMigrations } from './db/migrate.js';
-import { runSeed } from './db/seedRunner.js';
 
 async function bootstrap() {
   const db = createDatabaseClient();
 
-  // Pastikan skema siap saat mode PGlite lokal atau development
-  if (db.mode === 'pglite') {
-    await runMigrations(db);
-    await runSeed(db);
+  try {
+    await db.query('SELECT 1 AS ok');
+  } catch (error) {
+    console.error(
+      `[server] Gagal terhubung ke SQL Server (${env.DB_SERVER} / db: ${db.databaseName}). Pastikan SQL Server berjalan dan jalankan 'npm run db:migrate' & 'npm run db:seed' terlebih dahulu.`
+    );
+    throw error;
   }
 
   const app = createApp({ db });
 
   const server = app.listen(env.PORT, () => {
     console.log(
-      `[server] Dompet Digital Kampus API berjalan di http://localhost:${env.PORT} (db: ${db.mode})`
+      `[server] Dompet Digital Kampus API berjalan di http://localhost:${env.PORT} (db: ${db.mode} / ${db.databaseName})`
     );
     console.log(`[server] Swagger UI tersedia di http://localhost:${env.PORT}/api-docs`);
   });

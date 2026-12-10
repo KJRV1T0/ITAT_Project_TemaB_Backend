@@ -1,6 +1,6 @@
-export type UserRole = 'admin' | 'mahasiswa' | 'toko';
-export type TransactionType = 'TOP_UP' | 'TRANSFER';
-export type TransactionStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
+export type UserRole = 'ADMIN' | 'MAHASISWA' | 'TOKO';
+export type TransactionType = 'TOPUP' | 'TRANSFER';
+export type TransactionStatus = 'SUCCESS' | 'FAILED';
 
 export interface AuthUser {
   id_akun: number;

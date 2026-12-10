@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "ITAT Tema B - Dompet Digital Kampus API",
-    "description": "Koleksi Postman untuk menguji seluruh endpoint backend Dompet Digital Kampus (Auth, Mahasiswa/Toko, Admin, dan Kasus Khusus Double-Click).",
+    "name": "ITAT Tema B - Dompet Digital Kampus API (SQL Server)",
+    "description": "Koleksi Postman untuk menguji seluruh endpoint backend Dompet Digital Kampus yang terhubung ke Microsoft SQL Server (Database/001_init.sql & Database/002_procedures.sql).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -28,7 +28,7 @@
       "name": "Auth",
       "item": [
         {
-          "name": "Login Mahasiswa (Budi)",
+          "name": "Login Mahasiswa",
           "event": [
             {
               "listen": "test",
@@ -48,7 +48,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"budi@kampus.ac.id\",\n  \"password\": \"User123!\"\n}"
+              "raw": "{\n  \"email\": \"mahasiswa@campus.test\",\n  \"password\": \"User123!\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/auth/login"
           }
@@ -74,7 +74,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@kampus.ac.id\",\n  \"password\": \"Admin123!\"\n}"
+              "raw": "{\n  \"email\": \"admin@campus.test\",\n  \"password\": \"Admin123!\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/auth/login"
           }
@@ -86,7 +86,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nama\": \"Dewi Lestari\",\n  \"email\": \"dewi@kampus.ac.id\",\n  \"password\": \"User123!\",\n  \"role\": \"mahasiswa\",\n  \"pin\": \"4321\"\n}"
+              "raw": "{\n  \"nama\": \"Dewi Lestari\",\n  \"email\": \"dewi@campus.test\",\n  \"password\": \"User123!\",\n  \"role\": \"MAHASISWA\",\n  \"pin\": \"4321\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/auth/register"
           }
@@ -129,7 +129,7 @@
           "request": {
             "method": "GET",
             "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
-            "url": "{{baseUrl}}/api/v1/accounts/search?q=kantin&role=toko"
+            "url": "{{baseUrl}}/api/v1/accounts/search?q=kantin&role=TOKO"
           }
         },
         {
@@ -137,18 +137,6 @@
           "request": {
             "method": "GET",
             "header": [{ "key": "Authorization", "value": "Bearer {{userToken}}" }],
-            "url": "{{baseUrl}}/api/v1/contacts"
-          }
-        },
-        {
-          "name": "Add Contact",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{userToken}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": { "mode": "raw", "raw": "{\n  \"nomor_akun\": \"MHS-1002\"\n}" },
             "url": "{{baseUrl}}/api/v1/contacts"
           }
         },
@@ -180,11 +168,11 @@
             "header": [
               { "key": "Authorization", "value": "Bearer {{adminToken}}" },
               { "key": "Content-Type", "value": "application/json" },
-              { "key": "Idempotency-Key", "value": "postman-topup-budi-001" }
+              { "key": "Idempotency-Key", "value": "postman-topup-mhs-001" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nomor_akun_penerima\": \"MHS-1001\",\n  \"jumlah\": 50000,\n  \"catatan\": \"Top up loket kampus\"\n}"
+              "raw": "{\n  \"nomor_akun_penerima\": \"519273640812\",\n  \"jumlah\": 50000,\n  \"catatan\": \"Top up loket kampus\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/admin/topup"
           }
@@ -210,7 +198,7 @@
           "request": {
             "method": "GET",
             "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
-            "url": "{{baseUrl}}/api/v1/admin/transactions?role=toko"
+            "url": "{{baseUrl}}/api/v1/admin/transactions?role=TOKO"
           }
         },
         {
@@ -251,7 +239,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nomor_akun_penerima\": \"TKO-2001\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
+              "raw": "{\n  \"nomor_akun_penerima\": \"620481739550\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/transfers"
           }
@@ -267,7 +255,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nomor_akun_penerima\": \"TKO-2001\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
+              "raw": "{\n  \"nomor_akun_penerima\": \"620481739550\",\n  \"jumlah\": 15000,\n  \"catatan\": \"Bayar es teh dan gorengan\",\n  \"pin\": \"1234\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/transfers"
           }

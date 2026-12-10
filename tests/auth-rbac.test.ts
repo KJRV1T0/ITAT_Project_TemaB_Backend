@@ -13,34 +13,34 @@ describe('Autentikasi, PIN & Role-Based Access Control (RBAC)', () => {
     await ctx.cleanup();
   });
 
-  it('dapat mendaftarkan mahasiswa baru dan otomatis membuat dompet bersaldo 0', async () => {
+  it('dapat mendaftarkan MAHASISWA baru dengan nomor_akun numerik 12 digit & dompet bersaldo 0', async () => {
     const res = await request(ctx.app)
       .post('/api/v1/auth/register')
       .send({
         nama: 'Rina Kusuma',
-        email: 'rina@kampus.ac.id',
+        email: 'rina@campus.test',
         password: 'Password123!',
-        role: 'mahasiswa',
+        role: 'MAHASISWA',
         pin: '5678'
       });
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
     expect(res.body.data.token).toBeTypeOf('string');
-    expect(res.body.data.user.role).toBe('mahasiswa');
-    expect(res.body.data.user.nomor_akun).toMatch(/^MHS-\d{6}$/);
+    expect(res.body.data.user.role).toBe('MAHASISWA');
+    expect(res.body.data.user.nomor_akun).toMatch(/^\d{12}$/);
     expect(res.body.data.user.has_pin).toBe(true);
     expect(res.body.data.dompet.saldo).toBe(0);
   });
 
-  it('menolak registrasi dengan role admin (role publik hanya mahasiswa/toko)', async () => {
+  it('menolak registrasi dengan role ADMIN (role publik hanya MAHASISWA/TOKO)', async () => {
     const res = await request(ctx.app)
       .post('/api/v1/auth/register')
       .send({
         nama: 'Fake Admin',
-        email: 'fakeadmin@kampus.ac.id',
+        email: 'fakeadmin@campus.test',
         password: 'Password123!',
-        role: 'admin'
+        role: 'ADMIN'
       });
 
     expect(res.status).toBe(400);
@@ -48,11 +48,17 @@ describe('Autentikasi, PIN & Role-Based Access Control (RBAC)', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('ADMIN login sukses dan memiliki dompet = null (sesuai seed.sql)', async () => {
+    const admin = await loginAs(ctx.app, 'admin@campus.test', 'Admin123!');
+    expect(admin.user.role).toBe('ADMIN');
+    expect(admin.dompet).toBeNull();
+  });
+
   it('menolak login dengan password salah (401)', async () => {
     const res = await request(ctx.app)
       .post('/api/v1/auth/login')
       .send({
-        email: 'budi@kampus.ac.id',
+        email: 'mahasiswa@campus.test',
         password: 'SalahPassword'
       });
 
@@ -67,19 +73,33 @@ describe('Autentikasi, PIN & Role-Based Access Control (RBAC)', () => {
     expect(res.body.success).toBe(false);
   });
 
-  it('memblokir mahasiswa & toko mengakses seluruh endpoint admin (403 Forbidden)', async () => {
-    const budi = await loginAs(ctx.app, 'budi@kampus.ac.id', 'User123!');
-    const kantin = await loginAs(ctx.app, 'kantin.sari@kampus.ac.id', 'Toko123!');
+  it('mengembalikan 404 ROUTE_NOT_FOUND untuk endpoint /api/v1/* yang tidak ada', async () => {
+    const res = await request(ctx.app).get('/api/v1/route-tidak-ada');
+    expect(res.status).toBe(404);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  it('memblokir MAHASISWA & TOKO mengakses seluruh endpoint ADMIN (403 Forbidden)', async () => {
+    const mhs = await loginAs(ctx.app, 'mahasiswa@campus.test', 'User123!');
+    const kantin = await loginAs(ctx.app, 'kantin@campus.test', 'User123!');
 
     const adminEndpoints = [
-      { method: 'post' as const, path: '/api/v1/admin/topup', body: { nomor_akun_penerima: 'MHS-1001', jumlah: 10000 } },
+      {
+        method: 'post' as const,
+        path: '/api/v1/admin/topup',
+        body: { nomor_akun_penerima: '519273640812', jumlah: 10000 }
+      },
       { method: 'get' as const, path: '/api/v1/admin/accounts' },
       { method: 'get' as const, path: '/api/v1/admin/transactions' },
-      { method: 'get' as const, path: `/api/v1/admin/accounts/${budi.user.id_akun}/transactions` },
+      {
+        method: 'get' as const,
+        path: `/api/v1/admin/accounts/${mhs.user.id_akun}/transactions`
+      },
       { method: 'get' as const, path: '/api/v1/admin/summary' }
     ];
 
-    for (const actor of [budi, kantin]) {
+    for (const actor of [mhs, kantin]) {
       for (const ep of adminEndpoints) {
         const req = request(ctx.app)[ep.method](ep.path).set(
           'Authorization',
@@ -97,55 +117,63 @@ describe('Autentikasi, PIN & Role-Based Access Control (RBAC)', () => {
   });
 
   it('menjaga privasi invoice: pengguna lain tidak boleh melihat invoice bukan miliknya (403)', async () => {
-    const budi = await loginAs(ctx.app, 'budi@kampus.ac.id', 'User123!');
-    const siti = await loginAs(ctx.app, 'siti@kampus.ac.id', 'User123!');
+    const mhs = await loginAs(ctx.app, 'mahasiswa@campus.test', 'User123!');
 
-    // Ambil invoice transfer milik Budi (Budi -> Kantin Bu Sari dari seed)
-    const budiInvRes = await request(ctx.app)
+    // Daftar user baru (bukan pengirim maupun penerima invoice seed)
+    const regRes = await request(ctx.app)
+      .post('/api/v1/auth/register')
+      .send({
+        nama: 'Budi Kedua',
+        email: 'budi2@campus.test',
+        password: 'User123!',
+        role: 'MAHASISWA',
+        pin: '1234'
+      });
+    expect(regRes.status).toBe(201);
+    const otherToken = regRes.body.data.token as string;
+
+    const mhsInvRes = await request(ctx.app)
       .get('/api/v1/invoices')
-      .set('Authorization', `Bearer ${budi.token}`);
-    expect(budiInvRes.status).toBe(200);
+      .set('Authorization', `Bearer ${mhs.token}`);
+    expect(mhsInvRes.status).toBe(200);
+    expect(mhsInvRes.body.data.items.length).toBeGreaterThanOrEqual(1);
 
-    const transferInvoice = budiInvRes.body.data.items.find(
-      (i: { tipe: string }) => i.tipe === 'TRANSFER'
-    );
-    expect(transferInvoice).toBeDefined();
+    const invoiceId = mhsInvRes.body.data.items[0].id_invoice;
 
-    // Siti mencoba membuka invoice milik Budi
-    const sitiRead = await request(ctx.app)
-      .get(`/api/v1/invoices/${transferInvoice.id_invoice}`)
-      .set('Authorization', `Bearer ${siti.token}`);
+    const forbiddenRead = await request(ctx.app)
+      .get(`/api/v1/invoices/${invoiceId}`)
+      .set('Authorization', `Bearer ${otherToken}`);
 
-    expect(sitiRead.status).toBe(403);
-    expect(sitiRead.body.error.code).toBe('INVOICE_FORBIDDEN');
+    expect(forbiddenRead.status).toBe(403);
+    expect(forbiddenRead.body.error.code).toBe('INVOICE_FORBIDDEN');
   });
 
   it('mendukung atur PIN baru dan verifikasi PIN (benar 200, salah 403)', async () => {
-    const budi = await loginAs(ctx.app, 'budi@kampus.ac.id', 'User123!');
+    const mhs = await loginAs(ctx.app, 'mahasiswa@campus.test', 'User123!');
 
     const okRes = await request(ctx.app)
       .post('/api/v1/auth/verify-pin')
-      .set('Authorization', `Bearer ${budi.token}`)
+      .set('Authorization', `Bearer ${mhs.token}`)
       .send({ pin: '1234' });
     expect(okRes.status).toBe(200);
     expect(okRes.body.data.valid).toBe(true);
 
     const wrongRes = await request(ctx.app)
       .post('/api/v1/auth/verify-pin')
-      .set('Authorization', `Bearer ${budi.token}`)
+      .set('Authorization', `Bearer ${mhs.token}`)
       .send({ pin: '9999' });
     expect(wrongRes.status).toBe(403);
     expect(wrongRes.body.error.code).toBe('INVALID_PIN');
 
     const updateRes = await request(ctx.app)
       .put('/api/v1/auth/pin')
-      .set('Authorization', `Bearer ${budi.token}`)
+      .set('Authorization', `Bearer ${mhs.token}`)
       .send({ current_pin: '1234', pin: '4321' });
     expect(updateRes.status).toBe(200);
 
     const verifyNew = await request(ctx.app)
       .post('/api/v1/auth/verify-pin')
-      .set('Authorization', `Bearer ${budi.token}`)
+      .set('Authorization', `Bearer ${mhs.token}`)
       .send({ pin: '4321' });
     expect(verifyNew.status).toBe(200);
   });

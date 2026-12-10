@@ -18,7 +18,7 @@ export function createTransferRouter(
   router.post(
     '/',
     authenticate,
-    requireRole('mahasiswa', 'toko'),
+    requireRole('MAHASISWA', 'TOKO'),
     validate({ body: createTransferSchema }),
     asyncHandler(controller.createTransfer)
   );

@@ -1,21 +1,25 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: itat_dompet_postgres
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: itat_dompet_mssql
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: dompet_kampus
+      ACCEPT_EULA: 'Y'
+      MSSQL_SA_PASSWORD: ${DB_PASSWORD:-YourStrong!Passw0rd}
+      MSSQL_PID: Express
     ports:
-      - '5432:5432'
+      - '1433:1433'
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mssqldata:/var/opt/mssql
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d dompet_kampus']
-      interval: 5s
+      test:
+        [
+          'CMD-SHELL',
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q 'SELECT 1' || exit 1"
+        ]
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 12
 
   backend:
     build:
@@ -24,20 +28,26 @@ services:
     container_name: itat_dompet_backend
     restart: unless-stopped
     depends_on:
-      postgres:
+      mssql:
         condition: service_healthy
     environment:
       PORT: 3000
       NODE_ENV: production
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dompet_kampus
-      USE_PGLITE: 'false'
+      DB_AUTH_MODE: sql
+      DB_SERVER: mssql
+      DB_PORT: 1433
+      DB_NAME: dompet_kampus
+      DB_USER: sa
+      DB_PASSWORD: ${DB_PASSWORD:-YourStrong!Passw0rd}
+      DB_ENCRYPT: 'false'
+      DB_TRUST_SERVER_CERTIFICATE: 'true'
       JWT_SECRET: ${JWT_SECRET:-change_me_in_env_file_at_least_32_chars}
       JWT_EXPIRES_IN: 1d
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       RATE_LIMIT_ENABLED: 'true'
     ports:
       - '3000:3000'
-    command: sh -c "node dist/src/db/migrate.js && node dist/db/seed.js && node dist/src/server.js"
+    command: sh -c "node dist/db/migrate.js && node dist/db/seed.js && node dist/server.js"
 
 volumes:
-  pgdata:
+  mssqldata:

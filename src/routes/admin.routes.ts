@@ -20,7 +20,7 @@ export function createAdminRouter(db: DatabaseClient): Router {
     new AdminService(db)
   );
 
-  router.use(authenticate, requireRole('admin'));
+  router.use(authenticate, requireRole('ADMIN'));
 
   router.post(
     '/topup',

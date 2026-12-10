@@ -1,4 +1,4 @@
-import type { DatabaseClient } from '../db/client.js';
+import { sql, type DatabaseClient, type SqlParamValue } from '../db/client.js';
 import {
   BadRequestError,
   ConflictError,
@@ -19,8 +19,8 @@ export class WalletService {
 
   async getMyWallet(idAkun: number) {
     const res = await this.db.query<{
-      id_dompet: number;
-      id_akun: number;
+      id_dompet: number | string;
+      id_akun: number | string;
       nama: string;
       nomor_akun: string;
       role: UserRole;
@@ -29,13 +29,16 @@ export class WalletService {
     }>(
       `SELECT d.id_dompet, d.id_akun, a.nama, a.nomor_akun, a.role, d.saldo, d.diupdate_pada
        FROM dompet d
-       JOIN akun a ON a.id_akun = d.id_akun
-       WHERE d.id_akun = $1`,
-      [idAkun]
+       INNER JOIN akun a ON a.id_akun = d.id_akun
+       WHERE d.id_akun = @id_akun`,
+      { id_akun: { type: sql.BigInt, value: idAkun } }
     );
 
     if (res.rows.length === 0) {
-      throw NotFoundError('Dompet tidak ditemukan.', 'WALLET_NOT_FOUND');
+      throw NotFoundError(
+        'Dompet tidak ditemukan (akun ADMIN tidak memiliki saldo dompet).',
+        'WALLET_NOT_FOUND'
+      );
     }
 
     const row = res.rows[0];
@@ -52,33 +55,34 @@ export class WalletService {
 
   async searchAccounts(
     requesterId: number,
-    filters: { q?: string; role?: 'mahasiswa' | 'toko'; limit: number }
+    filters: { q?: string; role?: 'MAHASISWA' | 'TOKO'; limit: number }
   ): Promise<PublicAccountSummary[]> {
-    const params: unknown[] = [requesterId];
-    const conditions: string[] = ["role IN ('mahasiswa', 'toko')", 'id_akun <> $1'];
+    const params: Record<string, SqlParamValue> = {
+      requesterId: { type: sql.BigInt, value: requesterId },
+      limit: { type: sql.Int, value: filters.limit }
+    };
+    const conditions: string[] = [
+      "role IN ('MAHASISWA', 'TOKO')",
+      'id_akun <> @requesterId'
+    ];
 
     if (filters.role) {
-      params.push(filters.role);
-      conditions.push(`role = $${params.length}`);
+      params.role = { type: sql.VarChar(10), value: filters.role };
+      conditions.push('role = @role');
     }
 
     if (filters.q && filters.q.length > 0) {
-      params.push(`%${filters.q}%`);
-      const idx = params.length;
+      params.q = { type: sql.VarChar(120), value: `%${filters.q}%` };
       conditions.push(
-        `(nama ILIKE $${idx} OR email ILIKE $${idx} OR nomor_akun ILIKE $${idx})`
+        '(nama LIKE @q OR email LIKE @q OR nomor_akun LIKE @q)'
       );
     }
 
-    params.push(filters.limit);
-    const limitIdx = params.length;
-
     const res = await this.db.query<PublicAccountSummary>(
-      `SELECT id_akun, nama, nomor_akun, role, profile_picture
+      `SELECT TOP (@limit) id_akun, nama, nomor_akun, role, profile_picture
        FROM akun
        WHERE ${conditions.join(' AND ')}
-       ORDER BY CASE WHEN role = 'toko' THEN 0 ELSE 1 END, nama ASC
-       LIMIT $${limitIdx}`,
+       ORDER BY CASE WHEN role = 'TOKO' THEN 0 ELSE 1 END, nama ASC`,
       params
     );
 
@@ -89,14 +93,11 @@ export class WalletService {
   }
 
   async getAccountByIdentifier(identifier: string): Promise<PublicAccountSummary> {
-    const isNumeric = /^\d+$/.test(identifier);
     const res = await this.db.query<PublicAccountSummary>(
-      isNumeric
-        ? `SELECT id_akun, nama, nomor_akun, role, profile_picture
-           FROM akun WHERE id_akun = $1`
-        : `SELECT id_akun, nama, nomor_akun, role, profile_picture
-           FROM akun WHERE UPPER(nomor_akun) = UPPER($1)`,
-      [isNumeric ? Number(identifier) : identifier]
+      `SELECT id_akun, nama, nomor_akun, role, profile_picture
+       FROM akun
+       WHERE nomor_akun = @identifier OR id_akun = TRY_CAST(@identifier AS BIGINT)`,
+      { identifier: { type: sql.VarChar(100), value: identifier } }
     );
 
     if (res.rows.length === 0) {
@@ -112,8 +113,8 @@ export class WalletService {
 
   async listContacts(ownerId: number) {
     const res = await this.db.query<{
-      id_kontak: number;
-      id_kontak_user: number;
+      id_kontak: number | string;
+      id_kontak_user: number | string;
       nama: string;
       nomor_akun: string;
       role: UserRole;
@@ -121,10 +122,10 @@ export class WalletService {
     }>(
       `SELECT k.id_kontak, k.id_kontak_user, a.nama, a.nomor_akun, a.role, a.profile_picture
        FROM kontak k
-       JOIN akun a ON a.id_akun = k.id_kontak_user
-       WHERE k.id_pemilik = $1
-       ORDER BY CASE WHEN a.role = 'toko' THEN 0 ELSE 1 END, a.nama ASC`,
-      [ownerId]
+       INNER JOIN akun a ON a.id_akun = k.id_kontak_user
+       WHERE k.id_pemilik = @ownerId
+       ORDER BY CASE WHEN a.role = 'TOKO' THEN 0 ELSE 1 END, a.nama ASC`,
+      { ownerId: { type: sql.BigInt, value: ownerId } }
     );
 
     return res.rows.map((r) => ({
@@ -139,16 +140,21 @@ export class WalletService {
     target: { id_kontak_user?: number; nomor_akun?: string }
   ) {
     const accountRes = await this.db.query<{
-      id_akun: number;
+      id_akun: number | string;
       nama: string;
       nomor_akun: string;
       role: UserRole;
       profile_picture: string | null;
     }>(
       target.id_kontak_user !== undefined
-        ? 'SELECT id_akun, nama, nomor_akun, role, profile_picture FROM akun WHERE id_akun = $1'
-        : 'SELECT id_akun, nama, nomor_akun, role, profile_picture FROM akun WHERE UPPER(nomor_akun) = UPPER($1)',
-      [target.id_kontak_user ?? target.nomor_akun]
+        ? 'SELECT id_akun, nama, nomor_akun, role, profile_picture FROM akun WHERE id_akun = @target'
+        : 'SELECT id_akun, nama, nomor_akun, role, profile_picture FROM akun WHERE nomor_akun = @target',
+      {
+        target:
+          target.id_kontak_user !== undefined
+            ? { type: sql.BigInt, value: target.id_kontak_user }
+            : { type: sql.VarChar(100), value: target.nomor_akun }
+      }
     );
 
     if (accountRes.rows.length === 0) {
@@ -165,24 +171,32 @@ export class WalletService {
       );
     }
 
-    if (targetAcc.role === 'admin') {
+    if (targetAcc.role === 'ADMIN') {
       throw BadRequestError(
         'Akun admin tidak dapat ditambahkan sebagai kontak transfer.',
         'INVALID_CONTACT_TARGET'
       );
     }
 
-    const dup = await this.db.query<{ id_kontak: number }>(
-      'SELECT id_kontak FROM kontak WHERE id_pemilik = $1 AND id_kontak_user = $2',
-      [ownerId, targetId]
+    const dup = await this.db.query<{ id_kontak: number | string }>(
+      'SELECT id_kontak FROM kontak WHERE id_pemilik = @ownerId AND id_kontak_user = @targetId',
+      {
+        ownerId: { type: sql.BigInt, value: ownerId },
+        targetId: { type: sql.BigInt, value: targetId }
+      }
     );
     if (dup.rows.length > 0) {
       throw ConflictError('Akun sudah ada di daftar kontak.', 'CONTACT_ALREADY_EXISTS');
     }
 
-    const inserted = await this.db.query<{ id_kontak: number }>(
-      'INSERT INTO kontak (id_pemilik, id_kontak_user) VALUES ($1, $2) RETURNING id_kontak',
-      [ownerId, targetId]
+    const inserted = await this.db.query<{ id_kontak: number | string }>(
+      `INSERT INTO kontak (id_pemilik, id_kontak_user)
+       OUTPUT INSERTED.id_kontak
+       VALUES (@ownerId, @targetId)`,
+      {
+        ownerId: { type: sql.BigInt, value: ownerId },
+        targetId: { type: sql.BigInt, value: targetId }
+      }
     );
 
     return {
@@ -196,9 +210,14 @@ export class WalletService {
   }
 
   async deleteContact(ownerId: number, idKontak: number) {
-    const res = await this.db.query<{ id_kontak: number }>(
-      'DELETE FROM kontak WHERE id_kontak = $1 AND id_pemilik = $2 RETURNING id_kontak',
-      [idKontak, ownerId]
+    const res = await this.db.query<{ id_kontak: number | string }>(
+      `DELETE FROM kontak
+       OUTPUT DELETED.id_kontak
+       WHERE id_kontak = @idKontak AND id_pemilik = @ownerId`,
+      {
+        idKontak: { type: sql.BigInt, value: idKontak },
+        ownerId: { type: sql.BigInt, value: ownerId }
+      }
     );
     if (res.rows.length === 0) {
       throw NotFoundError('Kontak tidak ditemukan.', 'CONTACT_NOT_FOUND');

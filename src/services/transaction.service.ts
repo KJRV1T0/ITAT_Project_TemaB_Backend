@@ -1,18 +1,18 @@
-import type { DatabaseClient } from '../db/client.js';
+import { sql, type DatabaseClient, type SqlParamValue } from '../db/client.js';
 import { ForbiddenError, NotFoundError } from '../errors/AppError.js';
 import type { TransactionStatus, TransactionType, UserRole } from '../types/domain.js';
 
 interface JoinedTransactionRow {
-  id_transaksi: number;
-  id_pengirim: number | null;
-  id_penerima: number;
-  dibuat_oleh: number;
+  id_transaksi: number | string;
+  id_pengirim: number | string | null;
+  id_penerima: number | string;
+  dibuat_oleh: number | string;
   tipe: TransactionType;
   jumlah: string | number;
   status: TransactionStatus;
   catatan: string | null;
   waktu_transaksi: string | Date;
-  id_invoice: number | null;
+  id_invoice: number | string | null;
   pengirim_nama: string | null;
   pengirim_nomor_akun: string | null;
   pengirim_role: UserRole | null;
@@ -23,23 +23,25 @@ interface JoinedTransactionRow {
 
 function appendDateFilters(
   conditions: string[],
-  params: unknown[],
+  params: Record<string, SqlParamValue>,
   filters: { date?: string; start_date?: string; end_date?: string }
 ) {
   if (filters.date) {
-    params.push(filters.date);
-    conditions.push(`(t.waktu_transaksi AT TIME ZONE 'UTC')::date = $${params.length}::date`);
+    params.date = { type: sql.VarChar(10), value: filters.date };
+    conditions.push(
+      "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) = CAST(@date AS DATE)"
+    );
   } else {
     if (filters.start_date) {
-      params.push(filters.start_date);
+      params.start_date = { type: sql.VarChar(10), value: filters.start_date };
       conditions.push(
-        `(t.waktu_transaksi AT TIME ZONE 'UTC')::date >= $${params.length}::date`
+        "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) >= CAST(@start_date AS DATE)"
       );
     }
     if (filters.end_date) {
-      params.push(filters.end_date);
+      params.end_date = { type: sql.VarChar(10), value: filters.end_date };
       conditions.push(
-        `(t.waktu_transaksi AT TIME ZONE 'UTC')::date <= $${params.length}::date`
+        "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) <= CAST(@end_date AS DATE)"
       );
     }
   }
@@ -54,41 +56,39 @@ export class TransactionService {
       date?: string;
       start_date?: string;
       end_date?: string;
-      tipe?: 'TOP_UP' | 'TRANSFER';
+      tipe?: 'TOPUP' | 'TRANSFER';
       direction: 'in' | 'out' | 'all';
       limit: number;
       offset: number;
     }
   ) {
-    const params: unknown[] = [userId];
+    const params: Record<string, SqlParamValue> = {
+      userId: { type: sql.BigInt, value: userId }
+    };
     const conditions: string[] = [];
 
     if (filters.direction === 'in') {
-      conditions.push('t.id_penerima = $1');
+      conditions.push('t.id_penerima = @userId');
     } else if (filters.direction === 'out') {
-      conditions.push('t.id_pengirim = $1');
+      conditions.push('t.id_pengirim = @userId');
     } else {
-      conditions.push('(t.id_pengirim = $1 OR t.id_penerima = $1)');
+      conditions.push('(t.id_pengirim = @userId OR t.id_penerima = @userId)');
     }
 
     if (filters.tipe) {
-      params.push(filters.tipe);
-      conditions.push(`t.tipe = $${params.length}`);
+      params.tipe = { type: sql.VarChar(10), value: filters.tipe };
+      conditions.push('t.tipe = @tipe');
     }
 
     appendDateFilters(conditions, params, filters);
 
     const whereClause = conditions.join(' AND ');
 
-    const countRes = await this.db.query<{ total: string | number }>(
+    const countRes = await this.db.query<{ total: number | string }>(
       `SELECT COUNT(*) AS total FROM transaksi t WHERE ${whereClause}`,
       params
     );
     const total = Number(countRes.rows[0]?.total ?? 0);
-
-    const queryParams = [...params, filters.limit, filters.offset];
-    const limitIdx = params.length + 1;
-    const offsetIdx = params.length + 2;
 
     const listRes = await this.db.query<JoinedTransactionRow>(
       `SELECT t.id_transaksi, t.id_pengirim, t.id_penerima, t.dibuat_oleh,
@@ -103,11 +103,15 @@ export class TransactionService {
        FROM transaksi t
        LEFT JOIN invoice i ON i.id_transaksi = t.id_transaksi
        LEFT JOIN akun pengirim ON pengirim.id_akun = t.id_pengirim
-       JOIN akun penerima ON penerima.id_akun = t.id_penerima
+       INNER JOIN akun penerima ON penerima.id_akun = t.id_penerima
        WHERE ${whereClause}
        ORDER BY t.waktu_transaksi DESC, t.id_transaksi DESC
-       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      queryParams
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+      {
+        ...params,
+        offset: { type: sql.Int, value: filters.offset },
+        limit: { type: sql.Int, value: filters.limit }
+      }
     );
 
     const items = listRes.rows.map((row) => ({
@@ -155,35 +159,37 @@ export class TransactionService {
       offset: number;
     }
   ) {
-    const params: unknown[] = [userId];
-    const conditions: string[] = ['(i.id_pengirim = $1 OR i.id_penerima = $1)'];
+    const params: Record<string, SqlParamValue> = {
+      userId: { type: sql.BigInt, value: userId }
+    };
+    const conditions: string[] = ['(i.id_pengirim = @userId OR i.id_penerima = @userId)'];
 
     appendDateFilters(conditions, params, filters);
 
     const whereClause = conditions.join(' AND ');
 
-    const countRes = await this.db.query<{ total: string | number }>(
+    const countRes = await this.db.query<{ total: number | string }>(
       `SELECT COUNT(*) AS total
        FROM invoice i
-       JOIN transaksi t ON t.id_transaksi = i.id_transaksi
+       INNER JOIN transaksi t ON t.id_transaksi = i.id_transaksi
        WHERE ${whereClause}`,
       params
     );
     const total = Number(countRes.rows[0]?.total ?? 0);
 
     const listRes = await this.db.query<{
-      id_invoice: number;
-      id_transaksi: number;
-      id_pengirim: number | null;
-      id_penerima: number;
+      id_invoice: number | string;
+      id_transaksi: number | string;
+      id_pengirim: number | string;
+      id_penerima: number | string;
       dibuat_pada: string | Date;
       tipe: TransactionType;
       jumlah: string | number;
       status: TransactionStatus;
       catatan: string | null;
       waktu_transaksi: string | Date;
-      pengirim_nama: string | null;
-      pengirim_nomor_akun: string | null;
+      pengirim_nama: string;
+      pengirim_nomor_akun: string;
       penerima_nama: string;
       penerima_nomor_akun: string;
     }>(
@@ -194,13 +200,17 @@ export class TransactionService {
               penerima.nama AS penerima_nama,
               penerima.nomor_akun AS penerima_nomor_akun
        FROM invoice i
-       JOIN transaksi t ON t.id_transaksi = i.id_transaksi
-       LEFT JOIN akun pengirim ON pengirim.id_akun = i.id_pengirim
-       JOIN akun penerima ON penerima.id_akun = i.id_penerima
+       INNER JOIN transaksi t ON t.id_transaksi = i.id_transaksi
+       INNER JOIN akun pengirim ON pengirim.id_akun = i.id_pengirim
+       INNER JOIN akun penerima ON penerima.id_akun = i.id_penerima
        WHERE ${whereClause}
        ORDER BY t.waktu_transaksi DESC, i.id_invoice DESC
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, filters.limit, filters.offset]
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+      {
+        ...params,
+        offset: { type: sql.Int, value: filters.offset },
+        limit: { type: sql.Int, value: filters.limit }
+      }
     );
 
     return {
@@ -214,13 +224,11 @@ export class TransactionService {
         arah: Number(row.id_penerima) === userId ? 'MASUK' : 'KELUAR',
         waktu_transaksi: row.waktu_transaksi,
         dibuat_pada: row.dibuat_pada,
-        pengirim: row.id_pengirim
-          ? {
-              id_akun: Number(row.id_pengirim),
-              nama: row.pengirim_nama,
-              nomor_akun: row.pengirim_nomor_akun
-            }
-          : null,
+        pengirim: {
+          id_akun: Number(row.id_pengirim),
+          nama: row.pengirim_nama,
+          nomor_akun: row.pengirim_nomor_akun
+        },
         penerima: {
           id_akun: Number(row.id_penerima),
           nama: row.penerima_nama,
@@ -240,18 +248,18 @@ export class TransactionService {
     requester: { id_akun: number; role: UserRole }
   ) {
     const res = await this.db.query<{
-      id_invoice: number;
-      id_transaksi: number;
-      id_pengirim: number | null;
-      id_penerima: number;
+      id_invoice: number | string;
+      id_transaksi: number | string;
+      id_pengirim: number | string;
+      id_penerima: number | string;
       dibuat_pada: string | Date;
       tipe: TransactionType;
       jumlah: string | number;
       status: TransactionStatus;
       catatan: string | null;
       waktu_transaksi: string | Date;
-      pengirim_nama: string | null;
-      pengirim_nomor_akun: string | null;
+      pengirim_nama: string;
+      pengirim_nomor_akun: string;
       penerima_nama: string;
       penerima_nomor_akun: string;
     }>(
@@ -262,11 +270,11 @@ export class TransactionService {
               penerima.nama AS penerima_nama,
               penerima.nomor_akun AS penerima_nomor_akun
        FROM invoice i
-       JOIN transaksi t ON t.id_transaksi = i.id_transaksi
-       LEFT JOIN akun pengirim ON pengirim.id_akun = i.id_pengirim
-       JOIN akun penerima ON penerima.id_akun = i.id_penerima
-       WHERE i.id_invoice = $1`,
-      [idInvoice]
+       INNER JOIN transaksi t ON t.id_transaksi = i.id_transaksi
+       INNER JOIN akun pengirim ON pengirim.id_akun = i.id_pengirim
+       INNER JOIN akun penerima ON penerima.id_akun = i.id_penerima
+       WHERE i.id_invoice = @idInvoice`,
+      { idInvoice: { type: sql.BigInt, value: idInvoice } }
     );
 
     if (res.rows.length === 0) {
@@ -278,7 +286,7 @@ export class TransactionService {
       Number(row.id_pengirim) === requester.id_akun ||
       Number(row.id_penerima) === requester.id_akun;
 
-    if (!isOwner && requester.role !== 'admin') {
+    if (!isOwner && requester.role !== 'ADMIN') {
       throw ForbiddenError(
         'Anda tidak memiliki akses ke invoice milik pengguna lain.',
         'INVOICE_FORBIDDEN'
@@ -289,7 +297,9 @@ export class TransactionService {
       id_invoice: Number(row.id_invoice),
       id_transaksi: Number(row.id_transaksi),
       status_label:
-        row.status === 'SUCCESS' ? 'Transaction successful' : `Transaction ${row.status.toLowerCase()}`,
+        row.status === 'SUCCESS'
+          ? 'Transaction successful'
+          : `Transaction ${row.status.toLowerCase()}`,
       status: row.status,
       tipe: row.tipe,
       tanggal_transaksi: row.waktu_transaksi,
@@ -297,7 +307,7 @@ export class TransactionService {
       catatan: row.catatan,
       nama_penerima: row.penerima_nama,
       nomor_rekening_penerima: row.penerima_nomor_akun,
-      nama_pengirim: row.pengirim_nama ?? 'Admin Kampus (Top Up)',
+      nama_pengirim: row.pengirim_nama,
       nomor_rekening_pengirim: row.pengirim_nomor_akun,
       dibuat_pada: row.dibuat_pada
     };

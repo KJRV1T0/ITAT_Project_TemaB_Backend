@@ -38,7 +38,7 @@ export function createAdminController(
 
     listTransactions: async (req: Request, res: Response) => {
       const query = req.query as unknown as {
-        role?: 'mahasiswa' | 'toko';
+        role?: 'MAHASISWA' | 'TOKO';
         tipe?: TransactionType;
         status?: TransactionStatus;
         id_akun?: number;

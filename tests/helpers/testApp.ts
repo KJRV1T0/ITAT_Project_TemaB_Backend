@@ -1,9 +1,13 @@
 import type { Express } from 'express';
 import request from 'supertest';
 import { createApp } from '../../src/app.js';
-import { createDatabaseClient, type DatabaseClient } from '../../src/db/client.js';
-import { runMigrations } from '../../src/db/migrate.js';
-import { runSeed } from '../../src/db/seedRunner.js';
+import { env } from '../../src/config/env.js';
+import {
+  createDatabaseClient,
+  ensureDatabaseExists,
+  type DatabaseClient
+} from '../../src/db/client.js';
+import { runMigrations, runReset, runSeed } from '../../src/db/scripts.js';
 import type { TransferHooks } from '../../src/types/domain.js';
 
 export interface TestContext {
@@ -12,20 +16,20 @@ export interface TestContext {
   cleanup: () => Promise<void>;
 }
 
+let dbInitialized = false;
+
 export async function createTestContext(
   transferHooks?: TransferHooks
 ): Promise<TestContext> {
-  const testDbUrl = process.env.TEST_DATABASE_URL;
-  const db = testDbUrl
-    ? createDatabaseClient({ connectionString: testDbUrl, usePglite: false })
-    : createDatabaseClient({ inMemory: true });
-
-  if (testDbUrl) {
-    await db.exec(
-      'DROP TABLE IF EXISTS invoice, transaksi, kontak, dompet, akun CASCADE;'
-    );
+  const testDbName = env.TEST_DB_NAME;
+  if (!dbInitialized) {
+    await ensureDatabaseExists({ database: testDbName });
+    dbInitialized = true;
   }
 
+  const db = createDatabaseClient({ database: testDbName });
+
+  await runReset(db);
   await runMigrations(db);
   await runSeed(db);
 
@@ -50,7 +54,9 @@ export async function loginAs(app: Express, email: string, password: string) {
     .send({ email, password });
 
   if (res.status !== 200) {
-    throw new Error(`Login gagal untuk ${email}: ${res.status} ${JSON.stringify(res.body)}`);
+    throw new Error(
+      `Login gagal untuk ${email}: ${res.status} ${JSON.stringify(res.body)}`
+    );
   }
 
   return res.body.data as {
@@ -60,11 +66,11 @@ export async function loginAs(app: Express, email: string, password: string) {
       nama: string;
       email: string;
       nomor_akun: string;
-      role: 'admin' | 'mahasiswa' | 'toko';
+      role: 'ADMIN' | 'MAHASISWA' | 'TOKO';
     };
     dompet: {
       id_dompet: number;
       saldo: number;
-    };
+    } | null;
   };
 }

@@ -2,10 +2,26 @@ import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../errors/AppError.js';
 
-interface PgLikeError extends Error {
+interface SqlLikeError extends Error {
+  number?: number;
   code?: string;
-  detail?: string;
-  constraint?: string;
+  originalError?: {
+    info?: {
+      number?: number;
+      message?: string;
+    };
+    number?: number;
+  };
+  precedingErrors?: Array<{ number?: number }>;
+}
+
+function extractSqlErrorNumber(err: SqlLikeError): number | undefined {
+  return (
+    err?.number ??
+    err?.originalError?.info?.number ??
+    err?.originalError?.number ??
+    err?.precedingErrors?.[0]?.number
+  );
 }
 
 export function errorHandler(
@@ -52,8 +68,11 @@ export function errorHandler(
     return;
   }
 
-  const pgErr = err as PgLikeError;
-  if (pgErr?.code === '23505') {
+  const sqlErr = err as SqlLikeError;
+  const sqlErrNum = extractSqlErrorNumber(sqlErr);
+
+  // SQL Server 2601 (unique index) & 2627 (unique constraint)
+  if (sqlErrNum === 2601 || sqlErrNum === 2627) {
     res.status(409).json({
       success: false,
       error: {
@@ -64,23 +83,25 @@ export function errorHandler(
     return;
   }
 
-  if (pgErr?.code === '23514') {
+  // SQL Server 547 (CHECK constraint or FOREIGN KEY violation)
+  if (sqlErrNum === 547) {
+    const isForeignKey = /FOREIGN KEY|REFERENCE constraint/i.test(sqlErr.message ?? '');
+    if (isForeignKey) {
+      res.status(400).json({
+        success: false,
+        error: {
+          code: 'FOREIGN_KEY_VIOLATION',
+          message: 'Referensi akun atau transaksi tidak ditemukan.'
+        }
+      });
+      return;
+    }
+
     res.status(422).json({
       success: false,
       error: {
         code: 'CONSTRAINT_VIOLATION',
         message: 'Operasi melanggar aturan integritas data (mis. saldo tidak boleh minus).'
-      }
-    });
-    return;
-  }
-
-  if (pgErr?.code === '23503') {
-    res.status(400).json({
-      success: false,
-      error: {
-        code: 'FOREIGN_KEY_VIOLATION',
-        message: 'Referensi akun atau transaksi tidak ditemukan.'
       }
     });
     return;

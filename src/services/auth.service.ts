@@ -1,4 +1,4 @@
-import type { DatabaseClient } from '../db/client.js';
+import { sql, type DatabaseClient } from '../db/client.js';
 import {
   BadRequestError,
   ConflictError,
@@ -12,7 +12,7 @@ import { generateAccountNumber } from '../utils/accountNumber.js';
 import { hashSecret, verifySecret } from '../utils/hash.js';
 
 interface AkunRow {
-  id_akun: number;
+  id_akun: number | string;
   nama: string;
   email: string;
   password_hash: string;
@@ -21,9 +21,9 @@ interface AkunRow {
   role: UserRole;
   dibuat_pada: string | Date;
   profile_picture: string | null;
-  id_dompet: number;
-  saldo: string | number;
-  diupdate_pada: string | Date;
+  id_dompet: number | string | null;
+  saldo: string | number | null;
+  diupdate_pada: string | Date | null;
 }
 
 export interface PublicUserDto {
@@ -50,6 +50,17 @@ function toPublicUser(row: AkunRow): PublicUserDto {
   };
 }
 
+function toDompetDto(row: AkunRow) {
+  if (row.id_dompet === null || row.id_dompet === undefined) {
+    return null;
+  }
+  return {
+    id_dompet: Number(row.id_dompet),
+    saldo: Number(row.saldo ?? 0),
+    diupdate_pada: row.diupdate_pada
+  };
+}
+
 export class AuthService {
   constructor(private readonly db: DatabaseClient) {}
 
@@ -57,13 +68,13 @@ export class AuthService {
     nama: string;
     email: string;
     password: string;
-    role: 'mahasiswa' | 'toko';
+    role: 'MAHASISWA' | 'TOKO';
     pin?: string;
     profile_picture?: string;
   }) {
-    const existing = await this.db.query<{ id_akun: number }>(
-      'SELECT id_akun FROM akun WHERE email = $1',
-      [input.email]
+    const existing = await this.db.query<{ id_akun: number | string }>(
+      'SELECT id_akun FROM akun WHERE email = @email',
+      { email: { type: sql.VarChar(254), value: input.email } }
     );
     if (existing.rows.length > 0) {
       throw ConflictError('Email sudah terdaftar.', 'EMAIL_ALREADY_EXISTS');
@@ -75,16 +86,16 @@ export class AuthService {
     const created = await this.db.withTransaction(async (tx) => {
       let nomorAkun = generateAccountNumber(input.role);
       for (let attempt = 0; attempt < 5; attempt++) {
-        const dupNomor = await tx.query<{ id_akun: number }>(
-          'SELECT id_akun FROM akun WHERE nomor_akun = $1',
-          [nomorAkun]
+        const dupNomor = await tx.query<{ id_akun: number | string }>(
+          'SELECT id_akun FROM akun WHERE nomor_akun = @nomor_akun',
+          { nomor_akun: { type: sql.VarChar(100), value: nomorAkun } }
         );
         if (dupNomor.rows.length === 0) break;
         nomorAkun = generateAccountNumber(input.role);
       }
 
       const akunRes = await tx.query<{
-        id_akun: number;
+        id_akun: number | string;
         nama: string;
         email: string;
         nomor_akun: string;
@@ -92,30 +103,34 @@ export class AuthService {
         dibuat_pada: string | Date;
         profile_picture: string | null;
       }>(
-        `INSERT INTO akun (nama, email, password_hash, pin_hash, nomor_akun, role, profile_picture)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id_akun, nama, email, nomor_akun, role, dibuat_pada, profile_picture`,
-        [
-          input.nama,
-          input.email,
-          passwordHash,
-          pinHash,
-          nomorAkun,
-          input.role,
-          input.profile_picture ?? null
-        ]
+        `INSERT INTO akun (nomor_akun, nama, email, password_hash, pin_hash, role, profile_picture)
+         OUTPUT INSERTED.id_akun, INSERTED.nama, INSERTED.email, INSERTED.nomor_akun,
+                INSERTED.role, INSERTED.dibuat_pada, INSERTED.profile_picture
+         VALUES (@nomor_akun, @nama, @email, @password_hash, @pin_hash, @role, @profile_picture)`,
+        {
+          nomor_akun: { type: sql.VarChar(100), value: nomorAkun },
+          nama: { type: sql.VarChar(100), value: input.nama },
+          email: { type: sql.VarChar(254), value: input.email },
+          password_hash: { type: sql.VarChar(255), value: passwordHash },
+          pin_hash: { type: sql.VarChar(255), value: pinHash },
+          role: { type: sql.VarChar(10), value: input.role },
+          profile_picture: {
+            type: sql.VarChar(255),
+            value: input.profile_picture ?? null
+          }
+        }
       );
       const akun = akunRes.rows[0];
 
       const dompetRes = await tx.query<{
-        id_dompet: number;
+        id_dompet: number | string;
         saldo: string | number;
         diupdate_pada: string | Date;
       }>(
         `INSERT INTO dompet (id_akun, saldo)
-         VALUES ($1, 0)
-         RETURNING id_dompet, saldo, diupdate_pada`,
-        [akun.id_akun]
+         OUTPUT INSERTED.id_dompet, INSERTED.saldo, INSERTED.diupdate_pada
+         VALUES (@id_akun, 0)`,
+        { id_akun: { type: sql.BigInt, value: Number(akun.id_akun) } }
       );
       const dompet = dompetRes.rows[0];
 
@@ -150,9 +165,9 @@ export class AuthService {
     const res = await this.db.query<AkunRow>(
       `SELECT a.*, d.id_dompet, d.saldo, d.diupdate_pada
        FROM akun a
-       JOIN dompet d ON d.id_akun = a.id_akun
-       WHERE a.email = $1`,
-      [input.email]
+       LEFT JOIN dompet d ON d.id_akun = a.id_akun
+       WHERE a.email = @email`,
+      { email: { type: sql.VarChar(254), value: input.email } }
     );
 
     if (res.rows.length === 0) {
@@ -171,11 +186,7 @@ export class AuthService {
     return {
       token,
       user,
-      dompet: {
-        id_dompet: Number(row.id_dompet),
-        saldo: Number(row.saldo),
-        diupdate_pada: row.diupdate_pada
-      }
+      dompet: toDompetDto(row)
     };
   }
 
@@ -183,9 +194,9 @@ export class AuthService {
     const res = await this.db.query<AkunRow>(
       `SELECT a.*, d.id_dompet, d.saldo, d.diupdate_pada
        FROM akun a
-       JOIN dompet d ON d.id_akun = a.id_akun
-       WHERE a.id_akun = $1`,
-      [idAkun]
+       LEFT JOIN dompet d ON d.id_akun = a.id_akun
+       WHERE a.id_akun = @id_akun`,
+      { id_akun: { type: sql.BigInt, value: idAkun } }
     );
     if (res.rows.length === 0) {
       throw NotFoundError('Akun tidak ditemukan.', 'ACCOUNT_NOT_FOUND');
@@ -194,18 +205,14 @@ export class AuthService {
     const row = res.rows[0];
     return {
       user: toPublicUser(row),
-      dompet: {
-        id_dompet: Number(row.id_dompet),
-        saldo: Number(row.saldo),
-        diupdate_pada: row.diupdate_pada
-      }
+      dompet: toDompetDto(row)
     };
   }
 
   async setPin(idAkun: number, input: { pin: string; current_pin?: string }) {
-    const res = await this.db.query<{ id_akun: number; pin_hash: string | null }>(
-      'SELECT id_akun, pin_hash FROM akun WHERE id_akun = $1',
-      [idAkun]
+    const res = await this.db.query<{ id_akun: number | string; pin_hash: string | null }>(
+      'SELECT id_akun, pin_hash FROM akun WHERE id_akun = @id_akun',
+      { id_akun: { type: sql.BigInt, value: idAkun } }
     );
     if (res.rows.length === 0) {
       throw NotFoundError('Akun tidak ditemukan.', 'ACCOUNT_NOT_FOUND');
@@ -220,18 +227,21 @@ export class AuthService {
     }
 
     const newPinHash = await hashSecret(input.pin);
-    await this.db.query('UPDATE akun SET pin_hash = $1 WHERE id_akun = $2', [
-      newPinHash,
-      idAkun
-    ]);
+    await this.db.query(
+      'UPDATE akun SET pin_hash = @pin_hash WHERE id_akun = @id_akun',
+      {
+        pin_hash: { type: sql.VarChar(255), value: newPinHash },
+        id_akun: { type: sql.BigInt, value: idAkun }
+      }
+    );
 
     return { has_pin: true };
   }
 
   async verifyPin(idAkun: number, pin: string) {
     const res = await this.db.query<{ pin_hash: string | null }>(
-      'SELECT pin_hash FROM akun WHERE id_akun = $1',
-      [idAkun]
+      'SELECT pin_hash FROM akun WHERE id_akun = @id_akun',
+      { id_akun: { type: sql.BigInt, value: idAkun } }
     );
     if (res.rows.length === 0) {
       throw NotFoundError('Akun tidak ditemukan.', 'ACCOUNT_NOT_FOUND');

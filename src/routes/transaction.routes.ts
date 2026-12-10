@@ -14,20 +14,21 @@ export function createTransactionRouter(db: DatabaseClient): Router {
   const router = Router();
   const controller = createTransactionController(new TransactionService(db));
 
-  router.use(authenticate);
-
   router.get(
     '/transactions',
+    authenticate,
     validate({ query: userTransactionsQuerySchema }),
     asyncHandler(controller.listMyTransactions)
   );
   router.get(
     '/invoices',
+    authenticate,
     validate({ query: userTransactionsQuerySchema }),
     asyncHandler(controller.listMyInvoices)
   );
   router.get(
     '/invoices/:idInvoice',
+    authenticate,
     validate({ params: invoiceIdParamSchema }),
     asyncHandler(controller.getInvoiceDetail)
   );

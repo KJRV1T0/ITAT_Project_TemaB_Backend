@@ -8,7 +8,7 @@ export function createTransactionController(transactionService: TransactionServi
         date?: string;
         start_date?: string;
         end_date?: string;
-        tipe?: 'TOP_UP' | 'TRANSFER';
+        tipe?: 'TOPUP' | 'TRANSFER';
         direction: 'in' | 'out' | 'all';
         limit: number;
         offset: number;

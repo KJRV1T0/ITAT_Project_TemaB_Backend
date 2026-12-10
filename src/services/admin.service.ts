@@ -1,4 +1,4 @@
-import type { DatabaseClient } from '../db/client.js';
+import { sql, type DatabaseClient, type SqlParamValue } from '../db/client.js';
 import { NotFoundError } from '../errors/AppError.js';
 import type { TransactionStatus, TransactionType, UserRole } from '../types/domain.js';
 
@@ -11,50 +11,53 @@ export class AdminService {
     limit: number;
     offset: number;
   }) {
-    const params: unknown[] = [];
+    const params: Record<string, SqlParamValue> = {};
     const conditions: string[] = [];
 
     if (filters.role) {
-      params.push(filters.role);
-      conditions.push(`a.role = $${params.length}`);
+      params.role = { type: sql.VarChar(10), value: filters.role };
+      conditions.push('a.role = @role');
     }
 
     if (filters.q && filters.q.length > 0) {
-      params.push(`%${filters.q}%`);
-      const idx = params.length;
+      params.q = { type: sql.VarChar(120), value: `%${filters.q}%` };
       conditions.push(
-        `(a.nama ILIKE $${idx} OR a.email ILIKE $${idx} OR a.nomor_akun ILIKE $${idx})`
+        '(a.nama LIKE @q OR a.email LIKE @q OR a.nomor_akun LIKE @q)'
       );
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const countRes = await this.db.query<{ total: string | number }>(
+    const countRes = await this.db.query<{ total: number | string }>(
       `SELECT COUNT(*) AS total FROM akun a ${whereClause}`,
       params
     );
     const total = Number(countRes.rows[0]?.total ?? 0);
 
     const listRes = await this.db.query<{
-      id_akun: number;
+      id_akun: number | string;
       nama: string;
       email: string;
       nomor_akun: string;
       role: UserRole;
       profile_picture: string | null;
       dibuat_pada: string | Date;
-      id_dompet: number;
-      saldo: string | number;
-      diupdate_pada: string | Date;
+      id_dompet: number | string | null;
+      saldo: string | number | null;
+      diupdate_pada: string | Date | null;
     }>(
       `SELECT a.id_akun, a.nama, a.email, a.nomor_akun, a.role, a.profile_picture, a.dibuat_pada,
               d.id_dompet, d.saldo, d.diupdate_pada
        FROM akun a
-       JOIN dompet d ON d.id_akun = a.id_akun
+       LEFT JOIN dompet d ON d.id_akun = a.id_akun
        ${whereClause}
        ORDER BY a.id_akun ASC
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, filters.limit, filters.offset]
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+      {
+        ...params,
+        offset: { type: sql.Int, value: filters.offset },
+        limit: { type: sql.Int, value: filters.limit }
+      }
     );
 
     return {
@@ -66,11 +69,14 @@ export class AdminService {
         role: row.role,
         profile_picture: row.profile_picture,
         dibuat_pada: row.dibuat_pada,
-        dompet: {
-          id_dompet: Number(row.id_dompet),
-          saldo: Number(row.saldo),
-          diupdate_pada: row.diupdate_pada
-        }
+        dompet:
+          row.id_dompet !== null && row.id_dompet !== undefined
+            ? {
+                id_dompet: Number(row.id_dompet),
+                saldo: Number(row.saldo ?? 0),
+                diupdate_pada: row.diupdate_pada
+              }
+            : null
       })),
       pagination: {
         total,
@@ -81,7 +87,7 @@ export class AdminService {
   }
 
   async listAllTransactions(filters: {
-    role?: 'mahasiswa' | 'toko';
+    role?: 'MAHASISWA' | 'TOKO';
     tipe?: TransactionType;
     status?: TransactionStatus;
     id_akun?: number;
@@ -91,73 +97,73 @@ export class AdminService {
     limit: number;
     offset: number;
   }) {
-    const params: unknown[] = [];
+    const params: Record<string, SqlParamValue> = {};
     const conditions: string[] = [];
 
     if (filters.role) {
-      params.push(filters.role);
-      const idx = params.length;
-      conditions.push(`(pengirim.role = $${idx} OR penerima.role = $${idx})`);
+      params.role = { type: sql.VarChar(10), value: filters.role };
+      conditions.push('(pengirim.role = @role OR penerima.role = @role)');
     }
 
     if (filters.tipe) {
-      params.push(filters.tipe);
-      conditions.push(`t.tipe = $${params.length}`);
+      params.tipe = { type: sql.VarChar(10), value: filters.tipe };
+      conditions.push('t.tipe = @tipe');
     }
 
     if (filters.status) {
-      params.push(filters.status);
-      conditions.push(`t.status = $${params.length}`);
+      params.status = { type: sql.VarChar(10), value: filters.status };
+      conditions.push('t.status = @status');
     }
 
     if (filters.id_akun !== undefined) {
-      params.push(filters.id_akun);
-      const idx = params.length;
-      conditions.push(`(t.id_pengirim = $${idx} OR t.id_penerima = $${idx})`);
+      params.id_akun = { type: sql.BigInt, value: filters.id_akun };
+      conditions.push('(t.id_pengirim = @id_akun OR t.id_penerima = @id_akun)');
     }
 
     if (filters.date) {
-      params.push(filters.date);
-      conditions.push(`(t.waktu_transaksi AT TIME ZONE 'UTC')::date = $${params.length}::date`);
+      params.date = { type: sql.VarChar(10), value: filters.date };
+      conditions.push(
+        "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) = CAST(@date AS DATE)"
+      );
     } else {
       if (filters.start_date) {
-        params.push(filters.start_date);
+        params.start_date = { type: sql.VarChar(10), value: filters.start_date };
         conditions.push(
-          `(t.waktu_transaksi AT TIME ZONE 'UTC')::date >= $${params.length}::date`
+          "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) >= CAST(@start_date AS DATE)"
         );
       }
       if (filters.end_date) {
-        params.push(filters.end_date);
+        params.end_date = { type: sql.VarChar(10), value: filters.end_date };
         conditions.push(
-          `(t.waktu_transaksi AT TIME ZONE 'UTC')::date <= $${params.length}::date`
+          "CAST(SWITCHOFFSET(t.waktu_transaksi, '+00:00') AS DATE) <= CAST(@end_date AS DATE)"
         );
       }
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const countRes = await this.db.query<{ total: string | number }>(
+    const countRes = await this.db.query<{ total: number | string }>(
       `SELECT COUNT(*) AS total
        FROM transaksi t
        LEFT JOIN akun pengirim ON pengirim.id_akun = t.id_pengirim
-       JOIN akun penerima ON penerima.id_akun = t.id_penerima
+       INNER JOIN akun penerima ON penerima.id_akun = t.id_penerima
        ${whereClause}`,
       params
     );
     const total = Number(countRes.rows[0]?.total ?? 0);
 
     const listRes = await this.db.query<{
-      id_transaksi: number;
-      id_pengirim: number | null;
-      id_penerima: number;
-      dibuat_oleh: number;
+      id_transaksi: number | string;
+      id_pengirim: number | string | null;
+      id_penerima: number | string;
+      dibuat_oleh: number | string;
       tipe: TransactionType;
       jumlah: string | number;
       idempotency_key: string;
       status: TransactionStatus;
       catatan: string | null;
       waktu_transaksi: string | Date;
-      id_invoice: number | null;
+      id_invoice: number | string | null;
       pengirim_nama: string | null;
       pengirim_nomor_akun: string | null;
       pengirim_role: UserRole | null;
@@ -179,12 +185,16 @@ export class AdminService {
        FROM transaksi t
        LEFT JOIN invoice i ON i.id_transaksi = t.id_transaksi
        LEFT JOIN akun pengirim ON pengirim.id_akun = t.id_pengirim
-       JOIN akun penerima ON penerima.id_akun = t.id_penerima
-       JOIN akun actor ON actor.id_akun = t.dibuat_oleh
+       INNER JOIN akun penerima ON penerima.id_akun = t.id_penerima
+       INNER JOIN akun actor ON actor.id_akun = t.dibuat_oleh
        ${whereClause}
        ORDER BY t.waktu_transaksi DESC, t.id_transaksi DESC
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, filters.limit, filters.offset]
+       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`,
+      {
+        ...params,
+        offset: { type: sql.Int, value: filters.offset },
+        limit: { type: sql.Int, value: filters.limit }
+      }
     );
 
     return {
@@ -235,17 +245,17 @@ export class AdminService {
     }
   ) {
     const accountRes = await this.db.query<{
-      id_akun: number;
+      id_akun: number | string;
       nama: string;
       nomor_akun: string;
       role: UserRole;
-      saldo: string | number;
+      saldo: string | number | null;
     }>(
       `SELECT a.id_akun, a.nama, a.nomor_akun, a.role, d.saldo
        FROM akun a
-       JOIN dompet d ON d.id_akun = a.id_akun
-       WHERE a.id_akun = $1`,
-      [idAkun]
+       LEFT JOIN dompet d ON d.id_akun = a.id_akun
+       WHERE a.id_akun = @idAkun`,
+      { idAkun: { type: sql.BigInt, value: idAkun } }
     );
 
     if (accountRes.rows.length === 0) {
@@ -268,7 +278,7 @@ export class AdminService {
         nama: account.nama,
         nomor_akun: account.nomor_akun,
         role: account.role,
-        saldo: Number(account.saldo)
+        saldo: account.saldo !== null && account.saldo !== undefined ? Number(account.saldo) : null
       },
       ...transactions
     };
@@ -277,18 +287,18 @@ export class AdminService {
   async getSummary() {
     const accountsRes = await this.db.query<{
       role: UserRole;
-      jumlah_akun: string | number;
+      jumlah_akun: number | string;
       total_saldo: string | number;
     }>(
       `SELECT a.role, COUNT(*) AS jumlah_akun, COALESCE(SUM(d.saldo), 0) AS total_saldo
        FROM akun a
-       JOIN dompet d ON d.id_akun = a.id_akun
+       LEFT JOIN dompet d ON d.id_akun = a.id_akun
        GROUP BY a.role`
     );
 
     const trxRes = await this.db.query<{
       tipe: TransactionType;
-      jumlah_transaksi: string | number;
+      jumlah_transaksi: number | string;
       total_nominal: string | number;
     }>(
       `SELECT tipe, COUNT(*) AS jumlah_transaksi, COALESCE(SUM(jumlah), 0) AS total_nominal
@@ -298,9 +308,9 @@ export class AdminService {
     );
 
     const akunPerRole: Record<string, { count: number; total_saldo: number }> = {
-      admin: { count: 0, total_saldo: 0 },
-      mahasiswa: { count: 0, total_saldo: 0 },
-      toko: { count: 0, total_saldo: 0 }
+      ADMIN: { count: 0, total_saldo: 0 },
+      MAHASISWA: { count: 0, total_saldo: 0 },
+      TOKO: { count: 0, total_saldo: 0 }
     };
     let totalSaldoBeredar = 0;
 
@@ -319,7 +329,7 @@ export class AdminService {
     let totalTransferVolume = 0;
 
     for (const row of trxRes.rows) {
-      if (row.tipe === 'TOP_UP') {
+      if (row.tipe === 'TOPUP') {
         totalTopUpCount = Number(row.jumlah_transaksi);
         totalTopUpVolume = Number(row.total_nominal);
       } else if (row.tipe === 'TRANSFER') {
@@ -333,7 +343,7 @@ export class AdminService {
       akun_per_role: akunPerRole,
       transaksi: {
         total_jumlah: totalTopUpCount + totalTransferCount,
-        top_up: { count: totalTopUpCount, total_nominal: totalTopUpVolume },
+        topup: { count: totalTopUpCount, total_nominal: totalTopUpVolume },
         transfer: { count: totalTransferCount, total_nominal: totalTransferVolume }
       }
     };
