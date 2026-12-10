@@ -68,11 +68,12 @@ sequenceDiagram
     participant API as Backend API
     participant DB as SQL Server (usp_topup)
 
-    Admin->>API: POST /api/v1/admin/topup\nHeader: Idempotency-Key
+    Admin->>API: POST /api/v1/admin/topup<br/>Header: Idempotency-Key
     API->>API: authenticate() & requireRole('ADMIN')
     API->>API: Resolve target (non-ADMIN) & hitung request_hash
     API->>DB: EXEC usp_topup @admin, @target, @jumlah, @key, @hash
-    Note over DB: BEGIN TRAN -> INSERT transaksi (claim key)\n-> UPDATE dompet (+jumlah) -> COMMIT
+    DB->>DB: 1. BEGIN TRAN + INSERT transaksi (claim key)
+    DB->>DB: 2. UPDATE dompet (+jumlah) + COMMIT
     alt @result = 'DUPLICATE'
         API->>API: Bandingkan @stored_hash vs request_hash (409 jika beda)
         API-->>Admin: 200 OK (idempotent_replay: true)
@@ -91,10 +92,13 @@ sequenceDiagram
 
     Mhs->>API: GET /api/v1/contacts atau /accounts/search?q=kantin
     API-->>Mhs: 200 OK (Daftar akun kantin)
-    Mhs->>API: POST /api/v1/transfers\nHeader: Idempotency-Key: uuid-1\nBody: { nomor_akun_penerima, jumlah, pin }
+    Mhs->>API: POST /api/v1/transfers<br/>Header: Idempotency-Key: uuid-1<br/>Body: { nomor_akun_penerima, jumlah, pin }
     API->>API: Validasi Zod & cek bcrypt(pin, pin_hash)
     API->>DB: EXEC usp_transfer @pengirim, @penerima, @jumlah, @key, @hash
-    Note over DB: BEGIN TRAN -> INSERT transaksi (claim key)\n-> Lock dompet @lo lalu @hi (UPDLOCK, ROWLOCK)\n-> Guarded debit (WHERE saldo >= @jumlah)\n-> Credit penerima -> INSERT invoice -> COMMIT
+    DB->>DB: 1. BEGIN TRAN + INSERT transaksi (claim key)
+    DB->>DB: 2. Lock dompet @lo lalu @hi (UPDLOCK, ROWLOCK)
+    DB->>DB: 3. Guarded debit (WHERE saldo >= @jumlah)
+    DB->>DB: 4. Credit penerima + INSERT invoice + COMMIT
     DB-->>API: @result = 'OK', @tx_id
     API-->>Mhs: 201 Created { sisa_saldo, jumlah_transfer, akun_tujuan, invoice }
 ```
